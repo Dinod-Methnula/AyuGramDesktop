@@ -6792,6 +6792,8 @@ void HistoryWidget::cornerButtonsShowAtPosition(
 		Data::MessagePosition position) {
 	if (!_peer) {
 		return;
+	} else if (position == Data::MaxMessagePosition) {
+		showHistory(_peer->id, ShowAtTheEndMsgId);
 	} else if (position == Data::UnreadMessagePosition) {
 		DEBUG_LOG(("JumpToEnd(%1, %2, %3): Show at unread requested."
 			).arg(_history->peer->name()

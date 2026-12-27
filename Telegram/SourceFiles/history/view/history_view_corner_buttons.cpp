@@ -238,6 +238,30 @@ CornerButtons::CornerButtons(
 	}
 
 	_down.widget->addClickHandler([=] { downClick(); });
+	const auto down = _down.widget.data();
+	base::install_event_filter(down, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::ContextMenu) {
+			_stashMenu = base::make_unique_q<Ui::PopupMenu>(
+				_down.widget.data(),
+				st::popupMenuWithIcons);
+			_stashMenu->addAction(
+				tr::lng_jump_to_bottom(tr::now),
+				[=] {
+					_delegate->cornerButtonsShowAtPosition(
+						Data::MaxMessagePosition);
+				});
+			_stashMenu->setForcedOrigin(
+				Ui::PanelAnimation::Origin::BottomRight);
+			const auto shadow = Ui::BoxShadow::ExtendFor(
+				st::popupMenuWithIcons.shadow);
+			_stashMenu->popup(
+				_down.widget->mapToGlobal(QPoint(
+					_down.widget->width() - shadow.right(),
+					-shadow.bottom())));
+			return base::EventFilterResult::Cancel;
+		}
+		return base::EventFilterResult::Continue;
+	});
 	_mentions.widget->addClickHandler([=] { mentionsClick(); });
 	_reactions.widget->addClickHandler([=] { reactionsClick(); });
 	_pollVotes.widget->addClickHandler([=] { pollVotesClick(); });
@@ -299,7 +323,9 @@ bool CornerButtons::eventFilter(QObject *o, QEvent *e) {
 }
 
 void CornerButtons::downClick() {
-	if (base::IsCtrlPressed() || !_replyReturn) {
+	if (base::IsCtrlPressed()) {
+		_delegate->cornerButtonsShowAtPosition(Data::MaxMessagePosition);
+	} else if (!_replyReturn) {
 		_delegate->cornerButtonsShowAtPosition(Data::UnreadMessagePosition);
 	} else {
 		_delegate->cornerButtonsShowAtPosition(_replyReturn->position());
