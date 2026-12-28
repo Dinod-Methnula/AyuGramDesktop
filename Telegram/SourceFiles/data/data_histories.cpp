@@ -343,14 +343,17 @@ void Histories::readInboxTill(
 		sendReadRequests();
 		if (!stillUnread) {
 			if (!AyuSettings::ghost(&_owner->session()).sendReadMessages()) {
-				static base::flat_map<PeerId, MsgId> sLocalReadTill;
-				const auto prevLocal = sLocalReadTill.contains(history->peer->id)
-					? sLocalReadTill[history->peer->id]
+				static base::flat_map<std::pair<UserId, PeerId>, MsgId> sLocalReadTill;
+				const auto key = std::make_pair(
+					_owner->session().userId(),
+					history->peer->id);
+				const auto prevLocal = sLocalReadTill.contains(key)
+					? sLocalReadTill[key]
 					: MsgId(0);
 				const auto prevReadTill = std::max(
 					history->inboxReadTillId(),
 					prevLocal);
-				sLocalReadTill[history->peer->id] = std::max(
+				sLocalReadTill[key] = std::max(
 					prevReadTill,
 					tillId);
 				if (history->unreadCountKnown() && history->unreadCount() > 0) {

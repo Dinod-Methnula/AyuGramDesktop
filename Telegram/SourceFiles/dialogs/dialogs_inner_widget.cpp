@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session_settings.h"
 #include "settings.h"
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include "mainwindow.h"
 #include "menu/menu_mark_as_read.h"
 #include "menu/menu_sponsored.h"
@@ -258,6 +259,28 @@ constexpr auto kPreviewPostsLimit = 3;
 	result->show();
 	result->resizeToWidth(parent->width());
 	return result;
+}
+
+crl::time sMentionsLastCheck = 0;
+bool sMentionsCached = false;
+
+[[nodiscard]] bool ReadMentionsOnlyCached() {
+	const auto now = crl::now();
+	if (sMentionsLastCheck && (now - sMentionsLastCheck) < 250) {
+		return sMentionsCached;
+	}
+	sMentionsLastCheck = now;
+	sMentionsCached = false;
+	auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
+	if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+		while (!file.atEnd()) {
+			if (file.readLine().trimmed() == "mentions_only") {
+				sMentionsCached = true;
+				break;
+			}
+		}
+	}
+	return sMentionsCached;
 }
 
 [[nodiscard]] QString ChatTypeFilterLabel(ChatTypeFilter filter) {
@@ -1872,8 +1895,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			}
 		}
 
-		if (!_searchResults.empty()) {
-			const auto text = showUnreadInSearchResults
+		if (!_searchResults.empty() || hasChatTypeFilter()) {
+			const auto isGlobalTab = (_searchState.tab == ChatSearchTab::MyMessages);
+			const auto mentionsActive = !isGlobalTab && ReadMentionsOnlyCached();
+			const auto text = _searchResults.empty()
+				? (mentionsActive ? u"Mentions"_q : u"Search results"_q)
+				: showUnreadInSearchResults
 				? u"Search results"_q
 				: _searchResultsOnlyTitle
 				? _searchResultsOnlyTitle(
@@ -1899,9 +1926,8 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				? st::searchedBarFont->underline()
 				: st::searchedBarFont;
 			if (hasChatTypeFilter()) {
-				const auto isGlobalTab = (_searchState.tab == ChatSearchTab::MyMessages);
 				const auto text = !isGlobalTab
-					? u"Filter"_q
+					? (mentionsActive ? u"Mentions: ON"_q : u"Filter"_q)
 					: (_searchState.filter == ChatTypeFilter::All
 						&& !_searchState.fromArchive)
 					? tr::lng_search_filter_non_archived(tr::now)
@@ -1925,7 +1951,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				_st->height,
 				_searchResults.size());
 			p.translate(0, from * _st->height);
-			if (from < _searchResults.size()) {
+			if (!_searchResults.empty() && from < _searchResults.size()) {
 				for (; from < to; ++from) {
 					const auto &result = _searchResults[from];
 					const auto active = isSearchResultActive(result.get(), activeEntry);
@@ -2664,9 +2690,11 @@ void InnerWidget::selectByMouse(QPoint globalPosition) {
 				_selectedMorePosts = selectedMorePosts;
 			}
 		}
-		if (!_searchResults.empty()) {
+		if (!_searchResults.empty() || hasChatTypeFilter()) {
 			auto skip = searchedOffset();
-			auto searchedSelected = (mouseY >= skip) ? ((mouseY - skip) / _st->height) : -1;
+			auto searchedSelected = (!_searchResults.empty() && mouseY >= skip)
+				? ((mouseY - skip) / _st->height)
+				: -1;
 			if (searchedSelected < 0 || searchedSelected >= _searchResults.size()) {
 				searchedSelected = -1;
 			}
@@ -4688,7 +4716,7 @@ void InnerWidget::dragPinnedFromTouch() {
 }
 
 bool InnerWidget::hasChatTypeFilter() const {
-	return !_searchResults.empty()
+	return (_state == WidgetState::Filtered)
 		&& ((_searchState.tab == ChatSearchTab::MyMessages)
 			|| (_searchState.tab == ChatSearchTab::ThisPeer)
 			|| (_searchState.tab == ChatSearchTab::ThisTopic));
@@ -6528,6 +6556,7 @@ bool InnerWidget::chooseRow(
 					file.write(line + '\n');
 				}
 			}
+			sMentionsLastCheck = 0;
 			_changeSearchFilterRequests.fire_copy(_searchState.filter);
 		};
 		if (!isGlobalTab) {

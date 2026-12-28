@@ -234,6 +234,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "settings.h"
+#include <QtCore/QFile>
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/message_shot/message_shot.h"
@@ -1310,6 +1312,36 @@ HistoryWidget::HistoryWidget(
 	_topBar->recentMentionsRequest(
 	) | rpl::on_next([=] {
 		if (!_history) {
+			return;
+		}
+		if (!controller->adaptive().isOneColumn()) {
+			const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+			auto lines = QList<QByteArray>();
+			auto hasMentions = false;
+			{
+				auto file = QFile(path);
+				if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+					while (!file.atEnd()) {
+						const auto line = file.readLine().trimmed();
+						if (line == "mentions_only") {
+							hasMentions = true;
+						}
+						if (!line.isEmpty()) {
+							lines.push_back(line);
+						}
+					}
+				}
+			}
+			if (!hasMentions) {
+				lines.push_front("mentions_only");
+				auto file = QFile(path);
+				if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+					for (const auto &line : lines) {
+						file.write(line + '\n');
+					}
+				}
+			}
+			controller->searchInChat(_history);
 			return;
 		}
 		_composeSearch = nullptr;

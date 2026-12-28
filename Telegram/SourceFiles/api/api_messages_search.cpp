@@ -270,6 +270,9 @@ void MessagesSearch::searchReceived(
 	if (!_offsetId) {
 		_cacheOfStartByToken.emplace(nextToken, result);
 	}
+	const auto nextOffsetId = found.messages.empty()
+		? MsgId()
+		: found.messages.back().msg;
 	const auto exclude = LoadSearchExcludeConfig();
 	const auto fromFilter = (_request.filter == SearchFilter::MyMentions)
 		? _request.from
@@ -291,9 +294,7 @@ void MessagesSearch::searchReceived(
 		found.messages = std::move(filtered);
 	}
 	_requestId = 0;
-	_offsetId = found.messages.empty()
-		? MsgId()
-		: found.messages.back().msg;
+	_offsetId = nextOffsetId;
 	_messagesFounds.fire(std::move(found));
 }
 

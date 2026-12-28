@@ -731,6 +731,7 @@ void Stickers::setIsFaved(
 	}
 	if (index > 0) {
 		moveFavedToFront(*set, index);
+		checkFavedLimit(*set, show);
 	} else if (emojiList) {
 		pushFavedToFront(*set, show, document, *emojiList);
 	} else if (auto list = getEmojiListFromSet(document)) {
