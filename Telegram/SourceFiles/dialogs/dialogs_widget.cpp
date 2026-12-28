@@ -5447,7 +5447,7 @@ void Widget::setSearchQuery(const QString &query, int cursorPosition) {
 
 bool Widget::cancelSearch(CancelSearchOptions options) {
 	_searchEngaged = false;
-	ClearAyuMentionsOnlyFlag(false);
+	ClearAyuMentionsOnlyFlag(true);
 	sWidgetLastMentions.erase(this);
 	sWidgetAutoEmptyPages.erase(this);
 	const auto clearingSuggestionsQuery = _suggestions

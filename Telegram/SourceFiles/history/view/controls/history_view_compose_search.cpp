@@ -24,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "settings.h"
+#include <QtCore/QFile>
 #include "ui/effects/show_animation.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -1081,11 +1083,16 @@ ComposeSearch::Inner::Inner(
 		const auto &apiData = _apiSearch.messages();
 		const auto &messages = apiData.messages;
 		const auto size = int(messages.size());
-		if (index >= (size - 1) && size != apiData.total) {
+		if (size == 0) {
+			return;
+		}
+		if (index >= (size - 1) && size < apiData.total) {
 			_apiSearch.searchMore();
 		}
 		if (index >= size || index < 0) {
-			_pendingJump.data = { apiData.nextToken, index };
+			if (size < apiData.total) {
+				_pendingJump.data = { apiData.nextToken, index };
+			}
 			return;
 		}
 		_pendingJump.data = {};
@@ -1167,6 +1174,20 @@ ComposeSearch::Inner::Inner(
 
 	if (!query.isEmpty()) {
 		_apiSearch.search({ query });
+	} else {
+		auto mentionsOn = false;
+		auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
+		if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+			while (!file.atEnd()) {
+				if (file.readLine().trimmed() == "mentions_only") {
+					mentionsOn = true;
+					break;
+				}
+			}
+		}
+		if (mentionsOn) {
+			setSearchFilter(Api::SearchFilter::MyMentions);
+		}
 	}
 }
 
@@ -1260,6 +1281,36 @@ rpl::lifetime &ComposeSearch::Inner::lifetime() {
 }
 
 ComposeSearch::Inner::~Inner() {
+	const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+	auto file = QFile(path);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+		return;
+	}
+	auto lines = QList<QByteArray>();
+	auto changed = false;
+	while (!file.atEnd()) {
+		const auto line = file.readLine().trimmed();
+		if (line.isEmpty()) {
+			continue;
+		} else if (line == "mentions_only"
+			|| line == "exclude_bots"
+			|| line == "exclude_channels") {
+			changed = true;
+			continue;
+		}
+		lines.push_back(line);
+	}
+	file.close();
+	if (!changed) {
+		return;
+	}
+	if (lines.empty()) {
+		file.remove();
+	} else if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+		for (const auto &line : lines) {
+			file.write(line + '\n');
+		}
+	}
 }
 
 ComposeSearch::ComposeSearch(

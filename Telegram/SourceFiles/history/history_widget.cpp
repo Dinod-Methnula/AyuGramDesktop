@@ -1314,41 +1314,33 @@ HistoryWidget::HistoryWidget(
 		if (!_history) {
 			return;
 		}
-		if (!controller->adaptive().isOneColumn()) {
-			const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
-			auto lines = QList<QByteArray>();
-			auto hasMentions = false;
-			{
-				auto file = QFile(path);
-				if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-					while (!file.atEnd()) {
-						const auto line = file.readLine().trimmed();
-						if (line == "mentions_only") {
-							hasMentions = true;
-						}
-						if (!line.isEmpty()) {
-							lines.push_back(line);
-						}
+		const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+		auto lines = QList<QByteArray>();
+		auto hasMentions = false;
+		{
+			auto file = QFile(path);
+			if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+				while (!file.atEnd()) {
+					const auto line = file.readLine().trimmed();
+					if (line == "mentions_only") {
+						hasMentions = true;
+					}
+					if (!line.isEmpty()) {
+						lines.push_back(line);
 					}
 				}
 			}
-			if (!hasMentions) {
-				lines.push_front("mentions_only");
-				auto file = QFile(path);
-				if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-					for (const auto &line : lines) {
-						file.write(line + '\n');
-					}
+		}
+		if (!hasMentions) {
+			lines.push_front("mentions_only");
+			auto file = QFile(path);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				for (const auto &line : lines) {
+					file.write(line + '\n');
 				}
 			}
-			controller->searchInChat(_history);
-			return;
 		}
-		_composeSearch = nullptr;
-		switchToSearch(QString());
-		if (_composeSearch) {
-			_composeSearch->setSearchFilter(Api::SearchFilter::MyMentions);
-		}
+		controller->searchInChat(_history);
 	}, _topBar->lifetime());
 
 	session().api().sendActions(
@@ -6841,15 +6833,55 @@ void HistoryWidget::cornerButtonsShowAtPosition(
 	} else if (position == Data::UnreadMessagePosition) {
 		if (_history
 			&& !AyuSettings::ghost(&_history->session()).sendReadMessages()) {
+			static base::flat_set<std::pair<UserId, PeerId>> sJumpedToUnread;
+			const auto key = std::make_pair(
+				_history->session().userId(),
+				_history->peer->id);
+			const auto visibleBottom = _scroll->scrollTop() + _scroll->height();
 			const auto barTop = unreadBarTop();
-			const auto reachedUnread = (barTop
-				&& *barTop <= _scroll->scrollTop() + _scroll->height());
+			const auto reachedUnreadBar = (barTop && *barTop <= visibleBottom);
 			const auto noUnread = (_history->unreadCountKnown()
 				&& _history->unreadCount() <= 0);
-			if (noUnread || reachedUnread) {
+			auto reachedOrPastUnread = false;
+			if (const auto readTill = _history->inboxReadTillId()
+				; readTill && _list) {
+				auto firstLoadedId = MsgId(0);
+				for (const auto &block : _history->blocks) {
+					for (const auto &message : block->messages) {
+						const auto item = message->data();
+						if (!firstLoadedId) {
+							firstLoadedId = item->id;
+						}
+						if (item->id > readTill
+							&& item->isRegular()
+							&& (!item->out() || item->isFromScheduled())) {
+							if (const auto view = item->mainView()) {
+								const auto top = _list->itemTop(view);
+								if (top >= 0 && top <= visibleBottom) {
+									reachedOrPastUnread = true;
+								}
+							}
+							firstLoadedId = MsgId(-1);
+							break;
+						}
+					}
+					if (firstLoadedId == MsgId(-1)) {
+						break;
+					}
+				}
+				if (firstLoadedId > readTill) {
+					reachedOrPastUnread = true;
+				}
+			}
+			if (noUnread
+				|| reachedUnreadBar
+				|| reachedOrPastUnread
+				|| sJumpedToUnread.contains(key)) {
+				sJumpedToUnread.erase(key);
 				showHistory(_peer->id, ShowAtTheEndMsgId);
 				return;
 			}
+			sJumpedToUnread.insert(key);
 		}
 		DEBUG_LOG(("JumpToEnd(%1, %2, %3): Show at unread requested."
 			).arg(_history->peer->name()
@@ -7603,10 +7635,16 @@ void HistoryWidget::switchToSearch(QString query) {
 			auto params = ::Window::SectionShow(
 				::Window::SectionShow::Way::ClearStack);
 			params.highlight = Window::SearchHighlightId(activation.query);
-			controller()->showPeerHistory(
-				item->history()->peer->id,
-				params,
-				item->fullId().msg);
+			if (item->history() == _history) {
+				showHistory(_peer->id, item->fullId().msg, params);
+			} else if (item->history() == _migrated) {
+				showHistory(_peer->id, -item->fullId().msg, params);
+			} else {
+				controller()->showPeerHistory(
+					item->history()->peer->id,
+					params,
+					item->fullId().msg);
+			}
 		}, _composeSearch->lifetime());
 
 		_composeSearch->destroyRequests(

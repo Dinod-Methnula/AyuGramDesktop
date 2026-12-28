@@ -1817,7 +1817,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 		}
 
 		const auto showUnreadInSearchResults = uniqueSearchResults();
-		if (_idSearchResults.empty() && _previewResults.empty() && _searchResults.empty()) {
+		if (_idSearchResults.empty()
+			&& _previewResults.empty()
+			&& _searchResults.empty()
+			&& !hasChatTypeFilter()) {
 			if (_loadingAnimation) {
 				const auto text = tr::lng_contacts_loading(tr::now);
 				p.fillRect(0, 0, fullWidth, st::searchedBarHeight, st::searchedBarBg);

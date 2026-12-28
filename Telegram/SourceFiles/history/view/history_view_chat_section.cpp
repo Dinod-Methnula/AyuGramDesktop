@@ -542,41 +542,33 @@ ChatWidget::ChatWidget(
 		if (!_history) {
 			return;
 		}
-		if (!this->controller()->adaptive().isOneColumn()) {
-			const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
-			auto lines = QList<QByteArray>();
-			auto hasMentions = false;
-			{
-				auto file = QFile(path);
-				if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-					while (!file.atEnd()) {
-						const auto line = file.readLine().trimmed();
-						if (line == "mentions_only") {
-							hasMentions = true;
-						}
-						if (!line.isEmpty()) {
-							lines.push_back(line);
-						}
+		const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+		auto lines = QList<QByteArray>();
+		auto hasMentions = false;
+		{
+			auto file = QFile(path);
+			if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+				while (!file.atEnd()) {
+					const auto line = file.readLine().trimmed();
+					if (line == "mentions_only") {
+						hasMentions = true;
+					}
+					if (!line.isEmpty()) {
+						lines.push_back(line);
 					}
 				}
 			}
-			if (!hasMentions) {
-				lines.push_front("mentions_only");
-				auto file = QFile(path);
-				if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-					for (const auto &line : lines) {
-						file.write(line + '\n');
-					}
+		}
+		if (!hasMentions) {
+			lines.push_front("mentions_only");
+			auto file = QFile(path);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				for (const auto &line : lines) {
+					file.write(line + '\n');
 				}
 			}
-			this->controller()->searchInChat(_history);
-			return;
 		}
-		_composeSearch = nullptr;
-		searchInChatEmbedded(QString(), _history, nullptr);
-		if (_composeSearch) {
-			_composeSearch->setSearchFilter(Api::SearchFilter::MyMentions);
-		}
+		this->controller()->searchInChat(_history);
 	}, _topBar->lifetime());
 	_topBar->membersShowAreaActive(
 	) | rpl::on_next([=](bool active) {
