@@ -962,6 +962,7 @@ private:
 	} _pendingJump;
 
 	MsgId _topMsgId;
+	PeerData *_currentFrom = nullptr;
 	Api::SearchFilter _searchFilter = Api::SearchFilter::NoFilter;
 	bool _showListOnFounds = false;
 	rpl::variable<bool> _filterAllowsFrom = true;
@@ -1012,6 +1013,7 @@ ComposeSearch::Inner::Inner(
 
 	_topBar->searchRequests(
 	) | rpl::on_next([=](SearchRequest search) {
+		_currentFrom = search.from;
 		if (search.query.isEmpty()
 			&& search.tags.empty()
 			&& _searchFilter != Api::SearchFilter::MyMentions) {
@@ -1194,7 +1196,7 @@ void ComposeSearch::Inner::setSearchFilter(Api::SearchFilter filter) {
 		SearchRequest search;
 		search.topMsgId = _topMsgId;
 		search.filter = filter;
-		search.query = _topBar->fromValue() ? QString() : QString();
+		search.from = _currentFrom;
 		_showListOnFounds = true;
 		_apiSearch.clear();
 		_list.controller->addItems({}, true);

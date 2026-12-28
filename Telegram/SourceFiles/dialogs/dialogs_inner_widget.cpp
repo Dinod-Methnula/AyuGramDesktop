@@ -1899,13 +1899,14 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				? st::searchedBarFont->underline()
 				: st::searchedBarFont;
 			if (hasChatTypeFilter()) {
-				const auto text = (_searchState.filter == ChatTypeFilter::All
-					&& !_searchState.fromArchive)
+				const auto isGlobalTab = (_searchState.tab == ChatSearchTab::MyMessages);
+				const auto text = !isGlobalTab
+					? u"Filter"_q
+					: (_searchState.filter == ChatTypeFilter::All
+						&& !_searchState.fromArchive)
 					? tr::lng_search_filter_non_archived(tr::now)
 					: ChatTypeFilterLabel(_searchState.filter);
-				if (!_chatTypeFilterWidth) {
-					_chatTypeFilterWidth = filterFont->width(text);
-				}
+				_chatTypeFilterWidth = filterFont->width(text);
 				p.setFont(filterFont);
 				p.drawTextLeft(
 					(width()
@@ -4688,7 +4689,9 @@ void InnerWidget::dragPinnedFromTouch() {
 
 bool InnerWidget::hasChatTypeFilter() const {
 	return !_searchResults.empty()
-		&& (_searchState.tab == ChatSearchTab::MyMessages);
+		&& ((_searchState.tab == ChatSearchTab::MyMessages)
+			|| (_searchState.tab == ChatSearchTab::ThisPeer)
+			|| (_searchState.tab == ChatSearchTab::ThisTopic));
 }
 
 void InnerWidget::searchRequested(bool loading) {
@@ -6464,24 +6467,29 @@ bool InnerWidget::chooseRow(
 		_menu = base::make_unique_q<Ui::PopupMenu>(
 			this,
 			st::popupMenuWithIcons);
-		_menu->addAction(tr::lng_search_filter_from_archive(tr::now), [=] {
-			_changeSearchFromArchiveRequests.fire_copy(
-				!_searchState.fromArchive);
-		}, _searchState.fromArchive ? &st::mediaPlayerMenuCheck : nullptr);
-		for (const auto tab : {
-			ChatTypeFilter::All,
-			ChatTypeFilter::ExcludeChannels,
-			ChatTypeFilter::Private,
-			ChatTypeFilter::Groups,
-			ChatTypeFilter::Channels,
-		}) {
-			_menu->addAction(ChatTypeFilterLabel(tab), [=] {
-				_changeSearchFilterRequests.fire_copy(tab);
-			}, (tab == _searchState.filter)
-				? &st::mediaPlayerMenuCheck
-				: nullptr);
+		const auto isGlobalTab = (_searchState.tab == ChatSearchTab::MyMessages);
+		if (isGlobalTab) {
+			_menu->addAction(tr::lng_search_filter_from_archive(tr::now), [=] {
+				_changeSearchFromArchiveRequests.fire_copy(
+					!_searchState.fromArchive);
+			}, _searchState.fromArchive ? &st::mediaPlayerMenuCheck : nullptr);
+			for (const auto tab : {
+				ChatTypeFilter::All,
+				ChatTypeFilter::ExcludeChannels,
+				ChatTypeFilter::Private,
+				ChatTypeFilter::Groups,
+				ChatTypeFilter::Channels,
+			}) {
+				_menu->addAction(ChatTypeFilterLabel(tab), [=] {
+					_changeSearchFilterRequests.fire_copy(tab);
+				}, (tab == _searchState.filter)
+					? &st::mediaPlayerMenuCheck
+					: nullptr);
+			}
+			_menu->addSeparator();
 		}
 		const auto excludePath = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+		auto mentionsOnly = false;
 		auto excludeBots = false;
 		auto excludeChannels = false;
 		auto excludeLines = QList<QByteArray>();
@@ -6490,7 +6498,9 @@ bool InnerWidget::chooseRow(
 			if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
 				while (!file.atEnd()) {
 					const auto line = file.readLine().trimmed();
-					if (line == "exclude_bots") {
+					if (line == "mentions_only") {
+						mentionsOnly = true;
+					} else if (line == "exclude_bots") {
 						excludeBots = true;
 					} else if (line == "exclude_channels") {
 						excludeChannels = true;
@@ -6500,31 +6510,36 @@ bool InnerWidget::chooseRow(
 				}
 			}
 		}
-		const auto saveExclude = [=](bool bots, bool channels) {
+		const auto saveExclude = [=](bool mentions, bool bots, bool channels) {
 			auto file = QFile(excludePath);
-			if (!bots && !channels && excludeLines.isEmpty()) {
+			if (!mentions && !bots && !channels && excludeLines.isEmpty()) {
 				file.remove();
-				return;
+			} else if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				if (mentions) {
+					file.write("mentions_only\n");
+				}
+				if (bots) {
+					file.write("exclude_bots\n");
+				}
+				if (channels) {
+					file.write("exclude_channels\n");
+				}
+				for (const auto &line : excludeLines) {
+					file.write(line + '\n');
+				}
 			}
-			if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-				return;
-			}
-			if (bots) {
-				file.write("exclude_bots\n");
-			}
-			if (channels) {
-				file.write("exclude_channels\n");
-			}
-			for (const auto &line : excludeLines) {
-				file.write(line + '\n');
-			}
+			_changeSearchFilterRequests.fire_copy(_searchState.filter);
 		};
-		_menu->addSeparator();
+		if (!isGlobalTab) {
+			_menu->addAction(u"Mentions only"_q, [=] {
+				saveExclude(!mentionsOnly, excludeBots, excludeChannels);
+			}, mentionsOnly ? &st::mediaPlayerMenuCheck : nullptr);
+		}
 		_menu->addAction(u"Exclude bots"_q, [=] {
-			saveExclude(!excludeBots, excludeChannels);
+			saveExclude(mentionsOnly, !excludeBots, excludeChannels);
 		}, excludeBots ? &st::mediaPlayerMenuCheck : nullptr);
 		_menu->addAction(u"Exclude anonymous channels"_q, [=] {
-			saveExclude(excludeBots, !excludeChannels);
+			saveExclude(mentionsOnly, excludeBots, !excludeChannels);
 		}, excludeChannels ? &st::mediaPlayerMenuCheck : nullptr);
 		_menu->popup(QCursor::pos());
 		return true;

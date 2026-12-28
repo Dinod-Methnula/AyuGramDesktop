@@ -435,13 +435,17 @@ Widget::Widget(
 		applySearchState(std::move(copy));
 	}, lifetime());
 	_inner->changeSearchFilterRequests(
-	) | rpl::filter([=](ChatTypeFilter filter) {
-		return (_searchState.filter != filter)
-			&& (_searchState.tab == ChatSearchTab::MyMessages);
-	}) | rpl::on_next([=](ChatTypeFilter filter) {
-		auto copy = _searchState;
-		copy.filter = filter;
-		applySearchState(copy);
+	) | rpl::on_next([=](ChatTypeFilter filter) {
+		if (_searchState.tab == ChatSearchTab::MyMessages
+			&& _searchState.filter != filter) {
+			auto copy = _searchState;
+			copy.filter = filter;
+			applySearchState(copy);
+		} else {
+			_searchProcess.cache.clear();
+			_searchQuery.clear();
+			search(false, SearchRequestDelay::Instant);
+		}
 	}, lifetime());
 	_inner->changeSearchFromArchiveRequests(
 	) | rpl::filter([=](bool fromArchive) {
@@ -3163,6 +3167,42 @@ void Widget::loadMoreBlockedByDate() {
 	session().api().requestMoreBlockedByDateDialogs();
 }
 
+namespace {
+
+struct AyuSearchFilterConfig {
+	bool mentionsOnly = false;
+	bool excludeBots = false;
+	bool excludeChannels = false;
+	base::flat_set<PeerId> excludePeers;
+};
+
+[[nodiscard]] AyuSearchFilterConfig LoadAyuSearchFilterConfig() {
+	auto config = AyuSearchFilterConfig();
+	auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+		return config;
+	}
+	while (!file.atEnd()) {
+		const auto line = file.readLine().trimmed();
+		if (line == "mentions_only") {
+			config.mentionsOnly = true;
+		} else if (line == "exclude_bots") {
+			config.excludeBots = true;
+		} else if (line == "exclude_channels") {
+			config.excludeChannels = true;
+		} else {
+			bool ok = false;
+			const auto raw = line.toULongLong(&ok);
+			if (ok && raw) {
+				config.excludePeers.insert(PeerId(raw));
+			}
+		}
+	}
+	return config;
+}
+
+} // namespace
+
 bool Widget::search(bool inCache, SearchRequestDelay delay) {
 	_processingSearch = true;
 	const auto guard = gsl::finally([&] {
@@ -3190,7 +3230,9 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 		.start = true,
 		.peer = (inPeer != nullptr),
 	};
-	if (trimmed.isEmpty() && !fromPeer && inTags.empty()) {
+	const auto ayuFilter = LoadAyuSearchFilterConfig();
+	const auto mentionsSearch = (inPeer != nullptr) && ayuFilter.mentionsOnly;
+	if (trimmed.isEmpty() && !fromPeer && inTags.empty() && !mentionsSearch) {
 		cancelSearchRequest();
 
 		// Otherwise inside first searchApplyEmpty we call searchMode(),
@@ -3276,24 +3318,27 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 					.peer = true,
 				};
 				using Flag = MTPmessages_Search::Flag;
+				const auto useFromServer = fromPeer && !mentionsSearch;
 				process->requestId = session().api().request(
 					MTPmessages_Search(
 						MTP_flags((topic ? Flag::f_top_msg_id : Flag())
-							| (fromPeer ? Flag::f_from_id : Flag())
+							| (useFromServer ? Flag::f_from_id : Flag())
 							| (savedPeer ? Flag::f_saved_peer_id : Flag())
 							| (_searchQueryTags.empty()
 								? Flag()
 								: Flag::f_saved_reaction)),
 						inPeer->input(),
 						MTP_string(_searchQuery),
-						(fromPeer ? fromPeer->input() : MTP_inputPeerEmpty()),
+						(useFromServer ? fromPeer->input() : MTP_inputPeerEmpty()),
 						(savedPeer ? savedPeer->input() : MTP_inputPeerEmpty()),
 						MTP_vector_from_range(
 							_searchQueryTags | ranges::views::transform(
 								Data::ReactionToMTP
 							)),
 						MTP_int(topic ? topic->rootId() : 0),
-						MTP_inputMessagesFilterEmpty(),
+						(mentionsSearch
+							? MTP_inputMessagesFilterMyMentions()
+							: MTP_inputMessagesFilterEmpty()),
 						MTP_int(0), // min_date
 						MTP_int(0), // max_date
 						MTP_int(0), // offset_id
@@ -3544,17 +3589,19 @@ void Widget::searchMore() {
 					.peer = true,
 				};
 				using Flag = MTPmessages_Search::Flag;
+				const auto mentionsMore = LoadAyuSearchFilterConfig().mentionsOnly;
+				const auto useFromServerMore = fromPeer && !mentionsMore;
 				process->requestId = session().api().request(
 					MTPmessages_Search(
 						MTP_flags((topic ? Flag::f_top_msg_id : Flag())
-							| (fromPeer ? Flag::f_from_id : Flag())
+							| (useFromServerMore ? Flag::f_from_id : Flag())
 							| (savedPeer ? Flag::f_saved_peer_id : Flag())
 							| (_searchQueryTags.empty()
 								? Flag()
 								: Flag::f_saved_reaction)),
 						peer->input(),
 						MTP_string(_searchQuery),
-						(fromPeer ? fromPeer->input() : MTP_inputPeerEmpty()),
+						(useFromServerMore ? fromPeer->input() : MTP_inputPeerEmpty()),
 						(savedPeer
 							? savedPeer->input()
 							: MTP_inputPeerEmpty()),
@@ -3563,7 +3610,9 @@ void Widget::searchMore() {
 								Data::ReactionToMTP
 							)),
 						MTP_int(topic ? topic->rootId() : 0),
-						MTP_inputMessagesFilterEmpty(),
+						(mentionsMore
+							? MTP_inputMessagesFilterMyMentions()
+							: MTP_inputMessagesFilterEmpty()),
 						MTP_int(0), // min_date
 						MTP_int(0), // max_date
 						MTP_int(process->lastId),
@@ -3846,34 +3895,19 @@ void Widget::searchReceived(
 		return std::vector<not_null<HistoryItem*>>();
 	});
 	{
-		auto excludeBots = false;
-		auto excludeChannels = false;
-		auto excludePeers = base::flat_set<PeerId>();
-		auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
-		if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-			while (!file.atEnd()) {
-				const auto line = file.readLine().trimmed();
-				if (line == "exclude_bots") {
-					excludeBots = true;
-				} else if (line == "exclude_channels") {
-					excludeChannels = true;
-				} else {
-					bool ok = false;
-					const auto raw = line.toULongLong(&ok);
-					if (ok && raw) {
-						excludePeers.insert(PeerId(raw));
-					}
-				}
-			}
-		}
+		const auto ayuFilter = LoadAyuSearchFilterConfig();
 		const auto excludeGlobalChannels = (!type.peer
 			&& !type.migrated
 			&& !type.posts
 			&& _searchQueryFilter == ChatTypeFilter::ExcludeChannels);
+		const auto fromFilter = (type.peer && ayuFilter.mentionsOnly)
+			? _searchQueryFrom
+			: nullptr;
 		if (excludeGlobalChannels
-			|| excludeBots
-			|| excludeChannels
-			|| !excludePeers.empty()) {
+			|| fromFilter
+			|| ayuFilter.excludeBots
+			|| ayuFilter.excludeChannels
+			|| !ayuFilter.excludePeers.empty()) {
 			messages.erase(
 				ranges::remove_if(messages, [&](not_null<HistoryItem*> item) {
 					if (excludeGlobalChannels
@@ -3881,15 +3915,18 @@ void Widget::searchReceived(
 						return true;
 					}
 					const auto from = item->from();
-					if (excludeBots
+					if (fromFilter && from != fromFilter) {
+						return true;
+					}
+					if (ayuFilter.excludeBots
 						&& from->isUser()
 						&& from->asUser()->isBot()) {
 						return true;
 					}
-					if (excludeChannels && from->isChannel()) {
+					if (ayuFilter.excludeChannels && from->isChannel()) {
 						return true;
 					}
-					if (excludePeers.contains(from->id)) {
+					if (ayuFilter.excludePeers.contains(from->id)) {
 						return true;
 					}
 					return false;
