@@ -58,6 +58,9 @@ struct SearchExcludeConfig {
 		not_null<HistoryItem*> item,
 		const SearchExcludeConfig &config,
 		PeerData *fromFilter) {
+	if (item->isDeleted()) {
+		return true;
+	}
 	const auto from = item->from();
 	if (fromFilter && from != fromFilter) {
 		return true;

@@ -6558,6 +6558,8 @@ bool InnerWidget::chooseRow(
 				for (const auto &line : excludeLines) {
 					file.write(line + '\n');
 				}
+				file.flush();
+				file.close();
 			}
 			sMentionsLastCheck = 0;
 			_changeSearchFilterRequests.fire_copy(_searchState.filter);

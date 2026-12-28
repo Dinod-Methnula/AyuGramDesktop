@@ -773,6 +773,8 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 				for (const auto &line : otherLines) {
 					file.write(line + '\n');
 				}
+				file.flush();
+				file.close();
 			}
 			DEBUG_LOG(("AyuDebug: ComposeSearch filter mentions=%1 bots=%2 channels=%3"
 				).arg(Logs::b(mentions)
