@@ -731,7 +731,7 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 		const auto next = _mentionsOnly
 			? Api::SearchFilter::NoFilter
 			: Api::SearchFilter::MyMentions;
-		_filterChanges.fire(next);
+		_filterChanges.fire_copy(next);
 	});
 
 	parent->geometryValue(
