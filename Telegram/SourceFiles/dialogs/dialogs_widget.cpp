@@ -512,6 +512,11 @@ Widget::Widget(
 	}, lifetime());
 	_inner->changeSearchFilterRequests(
 	) | rpl::on_next([=](ChatTypeFilter filter) {
+		DEBUG_LOG(("AyuDebug: changeSearchFilter tab=%1 filter=%2 query='%3'"
+			).arg(int(_searchState.tab)
+			).arg(int(filter)
+			).arg(_searchState.query));
+		_searchTimer.cancel();
 		sWidgetLastMentions.erase(this);
 		sWidgetAutoEmptyPages.erase(this);
 		if (_searchState.tab == ChatSearchTab::MyMessages
@@ -520,9 +525,12 @@ Widget::Widget(
 			copy.filter = filter;
 			applySearchState(copy);
 		} else {
+			cancelSearchRequest();
 			_searchProcess.cache.clear();
 			_searchQuery.clear();
 			search(false, SearchRequestDelay::Instant);
+			listScrollUpdated();
+			update();
 		}
 	}, lifetime());
 	_inner->changeSearchFromArchiveRequests(

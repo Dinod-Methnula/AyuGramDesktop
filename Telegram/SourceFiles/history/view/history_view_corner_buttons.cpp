@@ -243,7 +243,7 @@ CornerButtons::CornerButtons(
 		if (e->type() == QEvent::ContextMenu) {
 			_stashMenu = base::make_unique_q<Ui::PopupMenu>(
 				_down.widget.data(),
-				st::popupMenuWithIcons);
+				st::defaultPopupMenu);
 			_stashMenu->addAction(
 				tr::lng_jump_to_bottom(tr::now),
 				[=] {
@@ -253,7 +253,7 @@ CornerButtons::CornerButtons(
 			_stashMenu->setForcedOrigin(
 				Ui::PanelAnimation::Origin::BottomRight);
 			const auto shadow = Ui::BoxShadow::ExtendFor(
-				st::popupMenuWithIcons.shadow);
+				st::defaultPopupMenu.shadow);
 			_stashMenu->popup(
 				_down.widget->mapToGlobal(QPoint(
 					_down.widget->width() - shadow.right(),

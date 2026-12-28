@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "styles/style_media_player.h"
 
 namespace HistoryView {
 namespace {
@@ -721,7 +722,7 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 	base::make_unique_q<Ui::IconButton>(this, st::dialogSearchFrom))
 , _filterButton(base::make_unique_q<Ui::LinkButton>(
 	this,
-	u"Mentions"_q,
+	u"Filter"_q,
 	st::defaultLinkButton))
 , _counter(base::make_unique_q<Ui::FlatLabel>(
 	this,
@@ -730,10 +731,70 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 	_counter->setAttribute(Qt::WA_TransparentForMouseEvents);
 	_chooseFromUser->setVisible(fastShowChooseFrom);
 	_filterButton->setClickedCallback([=] {
-		const auto next = _mentionsOnly
-			? Api::SearchFilter::NoFilter
-			: Api::SearchFilter::MyMentions;
-		_filterChanges.fire_copy(next);
+		const auto path = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+		auto mentionsOnly = _mentionsOnly;
+		auto excludeBots = false;
+		auto excludeChannels = false;
+		auto otherLines = QList<QByteArray>();
+		{
+			auto file = QFile(path);
+			if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+				while (!file.atEnd()) {
+					const auto line = file.readLine().trimmed();
+					if (line == "mentions_only") {
+						mentionsOnly = true;
+					} else if (line == "exclude_bots") {
+						excludeBots = true;
+					} else if (line == "exclude_channels") {
+						excludeChannels = true;
+					} else if (!line.isEmpty()) {
+						otherLines.push_back(line);
+					}
+				}
+			}
+		}
+		const auto saveAndApply = [=](
+				bool mentions,
+				bool bots,
+				bool channels) {
+			auto file = QFile(path);
+			if (!mentions && !bots && !channels && otherLines.isEmpty()) {
+				file.remove();
+			} else if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				if (mentions) {
+					file.write("mentions_only\n");
+				}
+				if (bots) {
+					file.write("exclude_bots\n");
+				}
+				if (channels) {
+					file.write("exclude_channels\n");
+				}
+				for (const auto &line : otherLines) {
+					file.write(line + '\n');
+				}
+			}
+			DEBUG_LOG(("AyuDebug: ComposeSearch filter mentions=%1 bots=%2 channels=%3"
+				).arg(Logs::b(mentions)
+				).arg(Logs::b(bots)
+				).arg(Logs::b(channels)));
+			_filterChanges.fire_copy(mentions
+				? Api::SearchFilter::MyMentions
+				: Api::SearchFilter::NoFilter);
+		};
+		_filterMenu = base::make_unique_q<Ui::PopupMenu>(
+			this,
+			st::popupMenuWithIcons);
+		_filterMenu->addAction(u"Mentions only"_q, [=] {
+			saveAndApply(!mentionsOnly, excludeBots, excludeChannels);
+		}, mentionsOnly ? &st::mediaPlayerMenuCheck : nullptr);
+		_filterMenu->addAction(u"Exclude bots"_q, [=] {
+			saveAndApply(mentionsOnly, !excludeBots, excludeChannels);
+		}, excludeBots ? &st::mediaPlayerMenuCheck : nullptr);
+		_filterMenu->addAction(u"Exclude anonymous channels"_q, [=] {
+			saveAndApply(mentionsOnly, excludeBots, !excludeChannels);
+		}, excludeChannels ? &st::mediaPlayerMenuCheck : nullptr);
+		_filterMenu->popup(_filterButton->mapToGlobal(QPoint(0, 0)));
 	});
 
 	parent->geometryValue(
@@ -1062,8 +1123,10 @@ ComposeSearch::Inner::Inner(
 		if (weak) {
 			// Activating the first search result may switch the chat.
 			_list.controller->addItems(apiData.messages, true);
-			if (showList && apiData.total > 0) {
-				Ui::Animations::ShowWidgets({ _list.container.get() });
+			if (showList && !apiData.messages.empty()) {
+				crl::on_main(_list.container.get(), [=] {
+					Ui::Animations::ShowWidgets({ _list.container.get() });
+				});
 			}
 		}
 	}, _topBar->lifetime());
@@ -1213,7 +1276,7 @@ void ComposeSearch::Inner::setSearchFilter(Api::SearchFilter filter) {
 	_filterAllowsFrom = (filter != Api::SearchFilter::Pinned);
 	const auto label = (filter == Api::SearchFilter::MyMentions)
 		? u"Mentions: ON"_q
-		: u"Mentions"_q;
+		: u"Filter"_q;
 	_bottomBar->setFilterLabel(label);
 	if (filter == Api::SearchFilter::MyMentions) {
 		SearchRequest search;

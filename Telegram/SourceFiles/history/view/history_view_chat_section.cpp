@@ -3363,7 +3363,7 @@ void ChatWidget::updateControlsVisibility() {
 		setKeyboardReplyTo(nullptr);
 		hideKeyboardReplyToExternal();
 	}
-	if (active || choosingTheme) {
+	if (active || choosingTheme || _composeSearch) {
 		if (_supportAutocomplete) {
 			_supportAutocomplete->hide();
 		}
@@ -3955,6 +3955,56 @@ void ChatWidget::refreshUnreadCountBadge(std::optional<int> count) {
 
 void ChatWidget::cornerButtonsShowAtPosition(
 		Data::MessagePosition position) {
+	if (mode() == Mode::History
+		&& _history
+		&& !AyuSettings::ghost(&_history->session()).sendReadMessages()) {
+		static base::flat_set<std::pair<UserId, PeerId>> sChatJumpedToUnread;
+		const auto key = std::make_pair(
+			_history->session().userId(),
+			_history->peer->id);
+		if (position == Data::MaxMessagePosition) {
+			sChatJumpedToUnread.erase(key);
+		} else if (position == Data::UnreadMessagePosition) {
+			const auto noUnread = (_history->unreadCountKnown()
+				&& _history->unreadCount() <= 0);
+			const auto atOrPast = [&] {
+				if (const auto readTill = _history->inboxReadTillId()) {
+					auto firstLoadedId = MsgId(0);
+					for (const auto &block : _history->blocks) {
+						for (const auto &message : block->messages) {
+							const auto item = message->data();
+							if (!firstLoadedId) {
+								firstLoadedId = item->id;
+							}
+							if (item->id > readTill
+								&& item->isRegular()
+								&& (!item->out() || item->isFromScheduled())) {
+								return false;
+							}
+						}
+					}
+					if (firstLoadedId > readTill) {
+						return true;
+					}
+				}
+				return false;
+			}();
+			const auto alreadyJumped = sChatJumpedToUnread.contains(key);
+			DEBUG_LOG(("AyuDebug: ChatWidget::down peer=%1 unread=%2 readTill=%3 noUnread=%4 atOrPast=%5 jumped=%6"
+				).arg(_history->peer->id.value
+				).arg(_history->unreadCount()
+				).arg(_history->inboxReadTillId().bare
+				).arg(Logs::b(noUnread)
+				).arg(Logs::b(atOrPast)
+				).arg(Logs::b(alreadyJumped)));
+			if (noUnread || atOrPast || alreadyJumped) {
+				sChatJumpedToUnread.erase(key);
+				showAtPosition(Data::MaxMessagePosition);
+				return;
+			}
+			sChatJumpedToUnread.insert(key);
+		}
+	}
 	showAtPosition(position);
 }
 
