@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_transcribes.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
+#include "ayu/data/ayu_database.h"
 #include "base/call_delayed.h"
 #include "base/timer_rpl.h"
 #include "base/unixtime.h"
@@ -3208,6 +3209,25 @@ void HistoryItem::addToUnreadThings(HistoryUnreadThings::AddType type) {
 	const auto history = this->history();
 	const auto changes = &history->session().changes();
 	if (mention) {
+		if (!history->peer->isSelf()) {
+			const auto session = &history->session();
+			const auto preview = originalText().text.trimmed().left(160).replace('\n', ' ');
+			const auto replyTo = replyToId();
+			const auto repliedItem = replyTo
+				? history->owner().message(history->peer->id, replyTo)
+				: nullptr;
+			const auto isReplyToMe = repliedItem && repliedItem->out();
+			RecentMention record;
+			record.userId = session->userId().bare;
+			record.dialogId = history->peer->id.value;
+			record.messageId = id.bare;
+			record.fromId = from()->id.value;
+			record.fromName = from()->name().toStdString();
+			record.date = date();
+			record.text = preview.toStdString();
+			record.isReply = isReplyToMe;
+			AyuDatabase::addRecentMention(record);
+		}
 		if (history->unreadMentions().add(id, type)) {
 			changes->historyUpdated(
 				history,

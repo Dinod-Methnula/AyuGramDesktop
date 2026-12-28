@@ -13,14 +13,66 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reaction_id.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "settings.h"
+#include <QtCore/QFile>
 
 namespace Api {
 namespace {
 
 constexpr auto kSearchPerPage = 50;
+
+struct SearchExcludeConfig {
+	bool excludeBots = false;
+	bool excludeChannels = false;
+	base::flat_set<PeerId> excludePeers;
+};
+
+[[nodiscard]] SearchExcludeConfig LoadSearchExcludeConfig() {
+	auto config = SearchExcludeConfig();
+	auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+		return config;
+	}
+	while (!file.atEnd()) {
+		const auto line = file.readLine().trimmed();
+		if (line == "exclude_bots") {
+			config.excludeBots = true;
+		} else if (line == "exclude_channels") {
+			config.excludeChannels = true;
+		} else {
+			bool ok = false;
+			const auto raw = line.toULongLong(&ok);
+			if (ok && raw) {
+				config.excludePeers.insert(PeerId(raw));
+			}
+		}
+	}
+	return config;
+}
+
+[[nodiscard]] bool ShouldExcludeItem(
+		not_null<HistoryItem*> item,
+		const SearchExcludeConfig &config,
+		PeerData *fromFilter) {
+	const auto from = item->from();
+	if (fromFilter && from != fromFilter) {
+		return true;
+	}
+	if (config.excludeBots && from->isUser() && from->asUser()->isBot()) {
+		return true;
+	}
+	if (config.excludeChannels && from->isChannel()) {
+		return true;
+	}
+	if (config.excludePeers.contains(from->id)) {
+		return true;
+	}
+	return false;
+}
 
 [[nodiscard]] MessageIdsList HistoryItemsFromTL(
 		not_null<Data::Session*> data,
@@ -61,6 +113,7 @@ constexpr auto kSearchPerPage = 50;
 	switch (request.filter) {
 	case SearchFilter::NoFilter: break;
 	case SearchFilter::Pinned: result += u"\npinned"_q; break;
+	case SearchFilter::MyMentions: result += u"\nmy_mentions"_q; break;
 	}
 	return result;
 }
@@ -69,6 +122,8 @@ constexpr auto kSearchPerPage = 50;
 	switch (filter) {
 	case SearchFilter::Pinned:
 		return MTP_inputMessagesFilterPinned();
+	case SearchFilter::MyMentions:
+		return MTP_inputMessagesFilterMyMentions();
 	case SearchFilter::NoFilter:
 		return MTP_inputMessagesFilterEmpty();
 	}
@@ -112,7 +167,10 @@ void MessagesSearch::searchRequest() {
 	auto callback = [=](Fn<void()> finish) {
 		using Flag = MTPmessages_Search::Flag;
 		const auto from = _request.from;
-		const auto fromPeer = _history->peer->isUser() ? nullptr : from;
+		const auto filterFromClient = (_request.filter == SearchFilter::MyMentions);
+		const auto fromPeer = (_history->peer->isUser() || filterFromClient)
+			? nullptr
+			: from;
 		const auto savedPeer = _history->peer->isSelf() ? from : nullptr;
 		_requestId = _history->session().api().request(MTPmessages_Search(
 			MTP_flags((fromPeer ? Flag::f_from_id : Flag())
@@ -211,6 +269,26 @@ void MessagesSearch::searchReceived(
 	});
 	if (!_offsetId) {
 		_cacheOfStartByToken.emplace(nextToken, result);
+	}
+	const auto exclude = LoadSearchExcludeConfig();
+	const auto fromFilter = (_request.filter == SearchFilter::MyMentions)
+		? _request.from
+		: nullptr;
+	if (fromFilter
+		|| exclude.excludeBots
+		|| exclude.excludeChannels
+		|| !exclude.excludePeers.empty()) {
+		auto filtered = MessageIdsList();
+		filtered.reserve(found.messages.size());
+		for (const auto &fullId : found.messages) {
+			if (const auto item = owner.message(fullId)) {
+				if (ShouldExcludeItem(item, exclude, fromFilter)) {
+					continue;
+				}
+			}
+			filtered.push_back(fullId);
+		}
+		found.messages = std::move(filtered);
 	}
 	_requestId = 0;
 	_offsetId = found.messages.empty()

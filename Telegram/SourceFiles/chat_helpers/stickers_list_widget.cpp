@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_file_origin.h"
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
+#include "data/data_premium_limits.h"
 #include "data/data_session.h"
 #include "dialogs/ui/dialogs_layout.h"
 #include "editor/editor_weather.h"
@@ -3145,6 +3146,28 @@ base::unique_qptr<Ui::PopupMenu> StickersListWidget::fillContextMenu(
 			: tr::lng_faved_stickers_add)(tr::now),
 		toggleFavedSticker,
 		isFaved ? &icons->menuUnfave : &icons->menuFave);
+
+	if (isFaved && set.id == Data::Stickers::FavedSetId) {
+		const auto limit = Data::PremiumLimits(&session()).stickersFavedCurrent();
+		if (int(set.stickers.size()) > limit) {
+			menu->addAction(u"Clear local favorites"_q, [=] {
+				const auto &sets = session().data().stickers().sets();
+				const auto it = sets.find(Data::Stickers::FavedSetId);
+				if (it == sets.end()) {
+					return;
+				}
+				const auto cloudLimit = Data::PremiumLimits(&session()).stickersFavedCurrent();
+				auto toRemove = std::vector<not_null<DocumentData*>>();
+				const auto &list = it->second->stickers;
+				for (auto i = cloudLimit; i < int(list.size()); ++i) {
+					toRemove.push_back(list[i]);
+				}
+				for (const auto doc : toRemove) {
+					session().data().stickers().setFaved(_show, doc, false);
+				}
+			}, &icons->menuRecentRemove);
+		}
+	}
 
 	if (_features.openStickerSets) {
 		menu->addAction(tr::lng_context_pack_info(tr::now), [=, id = set.id] {

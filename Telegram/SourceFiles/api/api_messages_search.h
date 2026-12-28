@@ -23,6 +23,7 @@ namespace Api {
 enum class SearchFilter {
 	NoFilter,
 	Pinned,
+	MyMentions,
 };
 
 struct FoundMessages {

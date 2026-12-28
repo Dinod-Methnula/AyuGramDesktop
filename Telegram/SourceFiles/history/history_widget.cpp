@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_compose_with_ai.h"
 #include "api/api_editing.h"
 #include "api/api_global_privacy.h"
+#include "api/api_messages_search.h"
 #include "api/api_news_feed.h"
 #include "api/api_report.h"
 #include "api/api_send_progress.h"
@@ -1304,6 +1305,17 @@ HistoryWidget::HistoryWidget(
 	) | rpl::on_next([=] {
 		if (_history) {
 			controller->searchInChat(_history);
+		}
+	}, _topBar->lifetime());
+	_topBar->recentMentionsRequest(
+	) | rpl::on_next([=] {
+		if (!_history) {
+			return;
+		}
+		_composeSearch = nullptr;
+		switchToSearch(QString());
+		if (_composeSearch) {
+			_composeSearch->setSearchFilter(Api::SearchFilter::MyMentions);
 		}
 	}, _topBar->lifetime());
 
@@ -6792,7 +6804,21 @@ void HistoryWidget::cornerButtonsShowAtPosition(
 		Data::MessagePosition position) {
 	if (!_peer) {
 		return;
+	} else if (position == Data::MaxMessagePosition) {
+		showHistory(_peer->id, ShowAtTheEndMsgId);
 	} else if (position == Data::UnreadMessagePosition) {
+		if (_history
+			&& !AyuSettings::ghost(&_history->session()).sendReadMessages()) {
+			const auto barTop = unreadBarTop();
+			const auto reachedUnread = (barTop
+				&& *barTop <= _scroll->scrollTop() + _scroll->height());
+			const auto noUnread = (_history->unreadCountKnown()
+				&& _history->unreadCount() <= 0);
+			if (noUnread || reachedUnread) {
+				showHistory(_peer->id, ShowAtTheEndMsgId);
+				return;
+			}
+		}
 		DEBUG_LOG(("JumpToEnd(%1, %2, %3): Show at unread requested."
 			).arg(_history->peer->name()
 			).arg(_history->inboxReadTillId().bare

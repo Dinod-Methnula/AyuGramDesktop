@@ -663,11 +663,13 @@ public:
 
 	void setTotal(int total);
 	void setCurrent(int current);
+	void setFilterLabel(const QString &label);
 
 	[[nodiscard]] rpl::producer<Index> showItemRequests() const;
 	[[nodiscard]] rpl::producer<> showCalendarRequests() const;
 	[[nodiscard]] rpl::producer<> showBoxFromRequests() const;
 	[[nodiscard]] rpl::producer<> showListRequests() const;
+	[[nodiscard]] rpl::producer<Api::SearchFilter> filterChangeRequests() const;
 
 	void buttonFromToggleOn(rpl::producer<bool> &&visible);
 	void buttonCalendarToggleOn(rpl::producer<bool> &&visible);
@@ -693,7 +695,10 @@ private:
 
 	base::unique_qptr<Ui::IconButton> _jumpToDate;
 	base::unique_qptr<Ui::IconButton> _chooseFromUser;
+	base::unique_qptr<Ui::LinkButton> _filterButton;
+	base::unique_qptr<Ui::PopupMenu> _filterMenu;
 	base::unique_qptr<Ui::FlatLabel> _counter;
+	rpl::event_stream<Api::SearchFilter> _filterChanges;
 
 	int _total = -1;
 	rpl::variable<int> _current = 0;
@@ -711,12 +716,22 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 , _jumpToDate(base::make_unique_q<Ui::IconButton>(this, st::dialogCalendar))
 , _chooseFromUser(
 	base::make_unique_q<Ui::IconButton>(this, st::dialogSearchFrom))
+, _filterButton(base::make_unique_q<Ui::LinkButton>(
+	this,
+	u"Mentions"_q,
+	st::defaultLinkButton))
 , _counter(base::make_unique_q<Ui::FlatLabel>(
 	this,
 	st::defaultSettingsRightLabel)) {
 
 	_counter->setAttribute(Qt::WA_TransparentForMouseEvents);
 	_chooseFromUser->setVisible(fastShowChooseFrom);
+	_filterButton->setClickedCallback([=] {
+		const auto next = (_filterButton->text() == u"Mentions: ON"_q)
+			? Api::SearchFilter::NoFilter
+			: Api::SearchFilter::MyMentions;
+		_filterChanges.fire(next);
+	});
 
 	parent->geometryValue(
 	) | rpl::on_next([=](const QRect &r) {
@@ -742,13 +757,16 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 		const auto list = std::vector<not_null<Ui::RpWidget*>>{
 			_jumpToDate.get(),
 			_chooseFromUser.get(),
+			_filterButton.get(),
 			_counter.get() };
 		for (const auto &w : list) {
 			if (w->isHidden()) {
 				continue;
 			}
 			w->moveToLeft(left, (s.height() - w->height()) / 2);
-			left += w->width();
+			left += w->width() + (w == _filterButton.get()
+				? st::topBarActionSkip
+				: 0);
 		}
 	}, lifetime());
 
@@ -826,6 +844,26 @@ void BottomBar::setCurrent(int current) {
 	_current.force_assign(current);
 }
 
+void BottomBar::setFilterLabel(const QString &label) {
+	_filterButton->setText(label);
+	const auto s = size();
+	auto left = st::topBarActionSkip;
+	const auto list = std::vector<not_null<Ui::RpWidget*>>{
+		_jumpToDate.get(),
+		_chooseFromUser.get(),
+		_filterButton.get(),
+		_counter.get() };
+	for (const auto &w : list) {
+		if (w->isHidden()) {
+			continue;
+		}
+		w->moveToLeft(left, (s.height() - w->height()) / 2);
+		left += w->width() + (w == _filterButton.get()
+			? st::topBarActionSkip
+			: 0);
+	}
+}
+
 void BottomBar::updateText(int current) {
 	if (_total < 0) {
 		_counter->setText(QString());
@@ -855,6 +893,10 @@ rpl::producer<> BottomBar::showBoxFromRequests() const {
 
 rpl::producer<> BottomBar::showListRequests() const {
 	return _showList->clicks() | rpl::to_empty;
+}
+
+rpl::producer<Api::SearchFilter> BottomBar::filterChangeRequests() const {
+	return _filterChanges.events();
 }
 
 void BottomBar::buttonFromToggleOn(rpl::producer<bool> &&visible) {
@@ -919,6 +961,7 @@ private:
 
 	MsgId _topMsgId;
 	Api::SearchFilter _searchFilter = Api::SearchFilter::NoFilter;
+	bool _showListOnFounds = false;
 	rpl::variable<bool> _filterAllowsFrom = true;
 	Dialogs::Key _calendarChat;
 	Fn<void(FullMsgId, Fn<void()>)> _calendarJump;
@@ -967,7 +1010,9 @@ ComposeSearch::Inner::Inner(
 
 	_topBar->searchRequests(
 	) | rpl::on_next([=](SearchRequest search) {
-		if (search.query.isEmpty() && search.tags.empty()) {
+		if (search.query.isEmpty()
+			&& search.tags.empty()
+			&& _searchFilter != Api::SearchFilter::MyMentions) {
 			if (!search.from || _history->peer->isSelf()) {
 				return;
 			}
@@ -1004,10 +1049,14 @@ ComposeSearch::Inner::Inner(
 	) | rpl::on_next([=] {
 		const auto &apiData = _apiSearch.messages();
 		const auto weak = base::make_weak(_bottomBar.get());
+		const auto showList = base::take(_showListOnFounds);
 		_bottomBar->setTotal(apiData.total);
 		if (weak) {
 			// Activating the first search result may switch the chat.
 			_list.controller->addItems(apiData.messages, true);
+			if (showList && apiData.total > 0) {
+				Ui::Animations::ShowWidgets({ _list.container.get() });
+			}
 		}
 	}, _topBar->lifetime());
 
@@ -1093,6 +1142,11 @@ ComposeSearch::Inner::Inner(
 		}
 	}, _bottomBar->lifetime());
 
+	_bottomBar->filterChangeRequests(
+	) | rpl::on_next([=](Api::SearchFilter filter) {
+		setSearchFilter(filter);
+	}, _bottomBar->lifetime());
+
 	_bottomBar->buttonCalendarToggleOn(_topBar->fromValue(
 	) | rpl::map([=](PeerData *from) {
 		return !from;
@@ -1130,6 +1184,24 @@ void ComposeSearch::Inner::setTopMsgId(MsgId topMsgId) {
 void ComposeSearch::Inner::setSearchFilter(Api::SearchFilter filter) {
 	_searchFilter = filter;
 	_filterAllowsFrom = (filter != Api::SearchFilter::Pinned);
+	const auto label = (filter == Api::SearchFilter::MyMentions)
+		? u"Mentions: ON"_q
+		: u"Mentions"_q;
+	_bottomBar->setFilterLabel(label);
+	if (filter == Api::SearchFilter::MyMentions) {
+		SearchRequest search;
+		search.topMsgId = _topMsgId;
+		search.filter = filter;
+		search.query = _topBar->fromValue() ? QString() : QString();
+		_showListOnFounds = true;
+		_apiSearch.clear();
+		_list.controller->addItems({}, true);
+		_list.controller->setQuery(QString());
+		_apiSearch.search(search);
+	} else {
+		_apiSearch.clear();
+		_list.controller->addItems({}, true);
+	}
 }
 
 void ComposeSearch::Inner::setCalendarChat(const Dialogs::Key &chat) {

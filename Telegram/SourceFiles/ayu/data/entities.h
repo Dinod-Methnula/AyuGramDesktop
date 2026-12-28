@@ -124,3 +124,17 @@ public:
 	int entityCreateDate = 0;
 
 };
+
+class RecentMention {
+public:
+	ID fakeId = 0;
+	ID userId = 0;
+	ID dialogId = 0;
+	int messageId = 0;
+	ID fromId = 0;
+	std::string fromName;
+	int date = 0;
+	std::string text;
+	bool isReply = false;
+
+};

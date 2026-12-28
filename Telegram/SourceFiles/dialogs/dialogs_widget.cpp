@@ -114,6 +114,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "settings.h"
+#include <QtCore/QFile>
 #include "ayu/utils/telegram_helpers.h"
 #include "base/platform/base_platform_haptic.h"
 
@@ -3843,9 +3845,70 @@ void Widget::searchReceived(
 		process->full = true;
 		return std::vector<not_null<HistoryItem*>>();
 	});
+	{
+		auto excludeBots = false;
+		auto excludeChannels = false;
+		auto excludePeers = base::flat_set<PeerId>();
+		auto file = QFile(cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q);
+		if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+			while (!file.atEnd()) {
+				const auto line = file.readLine().trimmed();
+				if (line == "exclude_bots") {
+					excludeBots = true;
+				} else if (line == "exclude_channels") {
+					excludeChannels = true;
+				} else {
+					bool ok = false;
+					const auto raw = line.toULongLong(&ok);
+					if (ok && raw) {
+						excludePeers.insert(PeerId(raw));
+					}
+				}
+			}
+		}
+		const auto excludeGlobalChannels = (!type.peer
+			&& !type.migrated
+			&& !type.posts
+			&& _searchQueryFilter == ChatTypeFilter::ExcludeChannels);
+		if (excludeGlobalChannels
+			|| excludeBots
+			|| excludeChannels
+			|| !excludePeers.empty()) {
+			messages.erase(
+				ranges::remove_if(messages, [&](not_null<HistoryItem*> item) {
+					if (excludeGlobalChannels
+						&& item->history()->peer->isBroadcast()) {
+						return true;
+					}
+					const auto from = item->from();
+					if (excludeBots
+						&& from->isUser()
+						&& from->asUser()->isBot()) {
+						return true;
+					}
+					if (excludeChannels && from->isChannel()) {
+						return true;
+					}
+					if (excludePeers.contains(from->id)) {
+						return true;
+					}
+					return false;
+				}),
+				messages.end());
+		}
+	}
 	_inner->searchReceived(messages, inject, type, fullCount);
 
 	process->requestId = 0;
+	if (!type.peer
+		&& !type.migrated
+		&& !type.posts
+		&& _searchQueryFilter == ChatTypeFilter::ExcludeChannels
+		&& !process->full
+		&& messages.empty()) {
+		requestMessages(false);
+		return;
+	}
 	listScrollUpdated();
 	update();
 }

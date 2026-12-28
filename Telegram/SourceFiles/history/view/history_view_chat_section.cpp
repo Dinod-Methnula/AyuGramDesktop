@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_participants.h"
 #include "api/api_editing.h"
 #include "api/api_forward_reply.h"
+#include "api/api_messages_search.h"
 #include "api/api_news_feed.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
@@ -533,6 +534,17 @@ ChatWidget::ChatWidget(
 	_topBar->searchRequest(
 	) | rpl::on_next([=] {
 		searchRequested();
+	}, _topBar->lifetime());
+	_topBar->recentMentionsRequest(
+	) | rpl::on_next([=] {
+		if (!_history) {
+			return;
+		}
+		_composeSearch = nullptr;
+		searchInChatEmbedded(QString(), _history, nullptr);
+		if (_composeSearch) {
+			_composeSearch->setSearchFilter(Api::SearchFilter::MyMentions);
+		}
 	}, _topBar->lifetime());
 	_topBar->membersShowAreaActive(
 	) | rpl::on_next([=](bool active) {

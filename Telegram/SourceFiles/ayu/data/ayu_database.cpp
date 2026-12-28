@@ -152,6 +152,23 @@ auto storage = make_storage(
 		make_column("dialogId", &SpyMessageContentsRead::dialogId),
 		make_column("messageId", &SpyMessageContentsRead::messageId),
 		make_column("entityCreateDate", &SpyMessageContentsRead::entityCreateDate)
+	),
+	make_index(
+		"idx_recent_mention_userId_dialogId_messageId",
+		column<RecentMention>(&RecentMention::userId),
+		column<RecentMention>(&RecentMention::dialogId),
+		column<RecentMention>(&RecentMention::messageId)),
+	make_table<RecentMention>(
+		"RecentMention",
+		make_column("fakeId", &RecentMention::fakeId, primary_key().autoincrement()),
+		make_column("userId", &RecentMention::userId),
+		make_column("dialogId", &RecentMention::dialogId),
+		make_column("messageId", &RecentMention::messageId),
+		make_column("fromId", &RecentMention::fromId),
+		make_column("fromName", &RecentMention::fromName),
+		make_column("date", &RecentMention::date),
+		make_column("text", &RecentMention::text),
+		make_column("isReply", &RecentMention::isReply)
 	)
 );
 
@@ -687,6 +704,62 @@ bool hasPerDialogFilters() {
 	} catch (const std::exception &ex) {
 		LOG(("Failed to check if there's any filters: %1").arg(ex.what()));
 		return false;
+	}
+}
+
+void addRecentMention(const RecentMention &mention) {
+	if (!mention.userId || !mention.dialogId || !mention.messageId) {
+		return;
+	}
+	std::lock_guard lock(databaseMutex);
+	try {
+		const auto existing = storage.select(
+			columns(&RecentMention::fakeId),
+			where(c(&RecentMention::userId) == mention.userId
+				and c(&RecentMention::dialogId) == mention.dialogId
+				and c(&RecentMention::messageId) == mention.messageId),
+			limit(1));
+		if (!existing.empty()) {
+			return;
+		}
+		storage.begin_transaction();
+		storage.insert(mention);
+		const auto allIds = storage.select(
+			columns(&RecentMention::fakeId),
+			where(c(&RecentMention::userId) == mention.userId
+				and c(&RecentMention::dialogId) == mention.dialogId),
+			order_by(&RecentMention::date).desc());
+		if (allIds.size() > 100) {
+			for (size_t i = 100; i < allIds.size(); ++i) {
+				storage.remove<RecentMention>(std::get<0>(allIds[i]));
+			}
+		}
+		storage.commit();
+	} catch (const std::exception &ex) {
+		try {
+			storage.rollback();
+		} catch (...) {
+		}
+		LOG(("Failed to save recent mention: %1").arg(ex.what()));
+	}
+}
+
+std::vector<RecentMention> getRecentMentions(
+		ID userId,
+		ID dialogId,
+		int limitCount) {
+	std::lock_guard lock(databaseMutex);
+	try {
+		return storage.get_all<RecentMention>(
+			where(c(&RecentMention::userId) == userId
+				and c(&RecentMention::dialogId) == dialogId),
+			multi_order_by(
+				order_by(&RecentMention::date).desc(),
+				order_by(&RecentMention::messageId).desc()),
+			limit(limitCount));
+	} catch (const std::exception &ex) {
+		LOG(("Failed to load recent mentions: %1").arg(ex.what()));
+		return {};
 	}
 }
 

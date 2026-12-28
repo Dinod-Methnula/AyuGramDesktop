@@ -27,7 +27,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "mainwindow.h"
 #include "mtproto/mtproto_config.h"
+#include "settings.h"
 #include "settings/sections/settings_premium.h"
+#include <QtCore/QFile>
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/image/image_location_factory.h"
@@ -610,31 +612,67 @@ bool Stickers::isFaved(not_null<const DocumentData*> document) const {
 	return false;
 }
 
+namespace {
+
+[[nodiscard]] QString LocalFavedPath(not_null<Main::Session*> session) {
+	return cWorkingDir()
+		+ u"tdata/ayu_local_faved_"_q
+		+ QString::number(session->userId().bare)
+		+ u".txt"_q;
+}
+
+[[nodiscard]] std::vector<DocumentId> LoadLocalFavedIds(
+		not_null<Main::Session*> session) {
+	auto result = std::vector<DocumentId>();
+	auto file = QFile(LocalFavedPath(session));
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+		return result;
+	}
+	while (!file.atEnd()) {
+		const auto line = file.readLine().trimmed();
+		bool ok = false;
+		const auto id = line.toULongLong(&ok);
+		if (ok && id) {
+			result.push_back(DocumentId(id));
+		}
+	}
+	return result;
+}
+
+void SaveLocalFavedIds(
+		not_null<Main::Session*> session,
+		const std::vector<DocumentId> &ids) {
+	auto file = QFile(LocalFavedPath(session));
+	if (ids.empty()) {
+		file.remove();
+		return;
+	}
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+		return;
+	}
+	for (const auto id : ids) {
+		file.write(QByteArray::number(id) + '\n');
+	}
+}
+
+} // namespace
+
 void Stickers::checkFavedLimit(
 		StickersSet &set,
 		std::shared_ptr<ChatHelpers::Show> show) {
 	const auto session = &_owner->session();
 	const auto limits = Data::PremiumLimits(session);
-	if (set.stickers.size() <= limits.stickersFavedCurrent()) {
+	const auto cloudLimit = limits.stickersFavedCurrent();
+	if (set.stickers.size() <= cloudLimit) {
+		SaveLocalFavedIds(session, {});
 		return;
 	}
-	auto removing = set.stickers.back();
-	set.stickers.pop_back();
-	for (auto i = set.emoji.begin(); i != set.emoji.end();) {
-		auto index = i->second.indexOf(removing);
-		if (index >= 0) {
-			i->second.removeAt(index);
-			if (i->second.empty()) {
-				i = set.emoji.erase(i);
-				continue;
-			}
-		}
-		++i;
+	auto localIds = std::vector<DocumentId>();
+	localIds.reserve(set.stickers.size() - cloudLimit);
+	for (auto i = cloudLimit; i < set.stickers.size(); ++i) {
+		localIds.push_back(set.stickers[i]->id);
 	}
-	MaybeShowPremiumToast(
-		std::move(show),
-		FaveStickersToast(limits),
-		LimitsPremiumRef("stickers_faved"));
+	SaveLocalFavedIds(session, localIds);
 }
 
 void Stickers::pushFavedToFront(
@@ -755,6 +793,12 @@ void Stickers::removeFromRecentSet(not_null<DocumentData*> document) {
 
 void Stickers::setIsNotFaved(not_null<DocumentData*> document) {
 	RemoveFromSet(setsRef(), document, FavedSetId);
+	auto localIds = LoadLocalFavedIds(&session());
+	const auto it = ranges::remove(localIds, document->id);
+	if (it != end(localIds)) {
+		localIds.erase(it, end(localIds));
+		SaveLocalFavedIds(&session(), localIds);
+	}
 	session().local().writeFavedStickers();
 	notifyUpdated(StickersType::Stickers);
 }
@@ -1049,6 +1093,25 @@ void Stickers::specialSetReceived(
 				"received faved stickers hash %1 while counted hash is %2"
 				).arg(hash
 				).arg(counted));
+		}
+		const auto localIds = LoadLocalFavedIds(&session());
+		if (!localIds.empty()) {
+			auto &sets = setsRef();
+			const auto it = sets.find(FavedSetId);
+			if (it != sets.end()) {
+				const auto set = it->second.get();
+				for (const auto id : localIds) {
+					const auto doc = _owner->document(id);
+					if (doc && doc->sticker() && !set->stickers.contains(doc)) {
+						set->stickers.push_back(doc);
+						if (const auto list = getEmojiListFromSet(doc)) {
+							for (const auto emoji : *list) {
+								set->emoji[emoji].push_back(doc);
+							}
+						}
+					}
+				}
+			}
 		}
 		session().local().writeFavedStickers();
 	} break;

@@ -129,6 +129,7 @@ public:
 		return _chooseFromUserRequests.events();
 	}
 	[[nodiscard]] rpl::producer<> searchRequest() const;
+	[[nodiscard]] rpl::producer<> recentMentionsRequest() const;
 
 	void setGeometryWithNarrowRatio(
 		QRect geometry,
@@ -248,6 +249,7 @@ private:
 	rpl::event_stream<> _searchSubmitted;
 	rpl::event_stream<> _jumpToDateRequests;
 	rpl::event_stream<> _chooseFromUserRequests;
+	rpl::event_stream<> _recentMentionsRequests;
 	rpl::event_stream<bool> _searchModeChanges;
 
 	object_ptr<Ui::IconButton> _back;

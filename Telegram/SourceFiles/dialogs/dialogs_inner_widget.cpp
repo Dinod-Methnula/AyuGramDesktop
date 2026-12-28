@@ -75,6 +75,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "settings.h"
+#include <QtCore/QFile>
 #include "mainwindow.h"
 #include "menu/menu_mark_as_read.h"
 #include "menu/menu_sponsored.h"
@@ -262,6 +264,8 @@ constexpr auto kPreviewPostsLimit = 3;
 	switch (filter) {
 	case ChatTypeFilter::All:
 		return tr::lng_search_filter_all(tr::now);
+	case ChatTypeFilter::ExcludeChannels:
+		return u"Exclude channels"_q;
 	case ChatTypeFilter::Private:
 		return tr::lng_search_filter_private(tr::now);
 	case ChatTypeFilter::Groups:
@@ -6466,6 +6470,7 @@ bool InnerWidget::chooseRow(
 		}, _searchState.fromArchive ? &st::mediaPlayerMenuCheck : nullptr);
 		for (const auto tab : {
 			ChatTypeFilter::All,
+			ChatTypeFilter::ExcludeChannels,
 			ChatTypeFilter::Private,
 			ChatTypeFilter::Groups,
 			ChatTypeFilter::Channels,
@@ -6476,6 +6481,51 @@ bool InnerWidget::chooseRow(
 				? &st::mediaPlayerMenuCheck
 				: nullptr);
 		}
+		const auto excludePath = cWorkingDir() + u"tdata/ayu_search_exclude.txt"_q;
+		auto excludeBots = false;
+		auto excludeChannels = false;
+		auto excludeLines = QList<QByteArray>();
+		{
+			auto file = QFile(excludePath);
+			if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+				while (!file.atEnd()) {
+					const auto line = file.readLine().trimmed();
+					if (line == "exclude_bots") {
+						excludeBots = true;
+					} else if (line == "exclude_channels") {
+						excludeChannels = true;
+					} else if (!line.isEmpty()) {
+						excludeLines.push_back(line);
+					}
+				}
+			}
+		}
+		const auto saveExclude = [=](bool bots, bool channels) {
+			auto file = QFile(excludePath);
+			if (!bots && !channels && excludeLines.isEmpty()) {
+				file.remove();
+				return;
+			}
+			if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				return;
+			}
+			if (bots) {
+				file.write("exclude_bots\n");
+			}
+			if (channels) {
+				file.write("exclude_channels\n");
+			}
+			for (const auto &line : excludeLines) {
+				file.write(line + '\n');
+			}
+		};
+		_menu->addSeparator();
+		_menu->addAction(u"Exclude bots"_q, [=] {
+			saveExclude(!excludeBots, excludeChannels);
+		}, excludeBots ? &st::mediaPlayerMenuCheck : nullptr);
+		_menu->addAction(u"Exclude anonymous channels"_q, [=] {
+			saveExclude(excludeBots, !excludeChannels);
+		}, excludeChannels ? &st::mediaPlayerMenuCheck : nullptr);
 		_menu->popup(QCursor::pos());
 		return true;
 	}

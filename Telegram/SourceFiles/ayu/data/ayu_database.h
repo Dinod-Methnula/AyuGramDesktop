@@ -69,6 +69,12 @@ void deleteAllExclusions();
 [[nodiscard]] bool hasFilters();
 [[nodiscard]] bool hasPerDialogFilters();
 
+void addRecentMention(const RecentMention &mention);
+[[nodiscard]] std::vector<RecentMention> getRecentMentions(
+	ID userId,
+	ID dialogId,
+	int limit = 50);
+
 void moveCurrentDatabase();
 
 } // namespace AyuDatabase

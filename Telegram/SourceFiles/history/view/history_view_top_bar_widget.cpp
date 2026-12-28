@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/admin_log/history_admin_log_section.h"
 #include "styles/style_ayu_icons.h"
 #include "styles/style_ayu_styles.h"
+#include "styles/style_menu_icons.h"
 
 
 namespace HistoryView {
@@ -381,6 +382,10 @@ rpl::producer<> TopBarWidget::searchRequest() const {
 	return _search->clicks() | rpl::to_empty;
 }
 
+rpl::producer<> TopBarWidget::recentMentionsRequest() const {
+	return _recentMentionsRequests.events();
+}
+
 void TopBarWidget::setChooseForReportReason(
 		std::optional<Data::ReportInput> reportInput) {
 	if (_chooseForReportReason == reportInput) {
@@ -446,6 +451,12 @@ void TopBarWidget::showPeerMenu() {
 	}
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	Window::FillDialogsEntryMenu(_controller, _activeChat, addAction);
+	if (const auto peer = _activeChat.key.peer()
+		; peer && !peer->isSelf()) {
+		addAction(u"Mentions"_q, [=] {
+			_recentMentionsRequests.fire({});
+		}, &st::menuIconInfo);
+	}
 	if (_menu->empty()) {
 		closeMenu();
 	} else if (_narrowRatio > 0.) {

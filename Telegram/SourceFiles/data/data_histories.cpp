@@ -342,6 +342,58 @@ void Histories::readInboxTill(
 		state.willReadWhen = 0;
 		sendReadRequests();
 		if (!stillUnread) {
+			if (!AyuSettings::ghost(&_owner->session()).sendReadMessages()) {
+				static base::flat_map<PeerId, MsgId> sLocalReadTill;
+				const auto prevLocal = sLocalReadTill.contains(history->peer->id)
+					? sLocalReadTill[history->peer->id]
+					: MsgId(0);
+				const auto prevReadTill = std::max(
+					history->inboxReadTillId(),
+					prevLocal);
+				sLocalReadTill[history->peer->id] = std::max(
+					prevReadTill,
+					tillId);
+				if (history->unreadCountKnown() && history->unreadCount() > 0) {
+					if (const auto last = history->lastServerMessage()
+						; last && tillId >= last->id) {
+						history->setUnreadCount(0);
+					} else if (prevReadTill && tillId > prevReadTill) {
+						auto newlyRead = 0;
+						const auto span = tillId.bare - prevReadTill.bare;
+						if (span <= 500) {
+							for (auto id = prevReadTill + 1; id <= tillId; ++id) {
+								const auto item = _owner->message(history->peer->id, id);
+								if (item
+									&& item->isRegular()
+									&& (!item->out() || item->isFromScheduled())) {
+									++newlyRead;
+								}
+							}
+						} else {
+							for (const auto &block : history->blocks) {
+								for (const auto &message : block->messages) {
+									const auto item = message->data();
+									if (!item->isRegular()
+										|| (item->out()
+											&& !item->isFromScheduled())) {
+										continue;
+									} else if (item->id > tillId) {
+										break;
+									} else if (item->id > prevReadTill) {
+										++newlyRead;
+									}
+								}
+							}
+						}
+						if (newlyRead > 0) {
+							history->setUnreadCount(std::max(
+								history->unreadCount() - newlyRead,
+								0));
+						}
+					}
+				}
+				history->updateChatListEntry();
+			}
 			return;
 		}
 	} else if (!state.willReadWhen) {

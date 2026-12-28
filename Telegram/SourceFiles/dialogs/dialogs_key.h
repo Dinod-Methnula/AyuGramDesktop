@@ -136,6 +136,7 @@ struct EntryState {
 
 enum class ChatTypeFilter : uchar {
 	All,
+	ExcludeChannels,
 	Private,
 	Groups,
 	Channels,
