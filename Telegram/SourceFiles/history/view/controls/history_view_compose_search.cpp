@@ -696,6 +696,7 @@ private:
 	base::unique_qptr<Ui::IconButton> _jumpToDate;
 	base::unique_qptr<Ui::IconButton> _chooseFromUser;
 	base::unique_qptr<Ui::LinkButton> _filterButton;
+	bool _mentionsOnly = false;
 	base::unique_qptr<Ui::PopupMenu> _filterMenu;
 	base::unique_qptr<Ui::FlatLabel> _counter;
 	rpl::event_stream<Api::SearchFilter> _filterChanges;
@@ -727,7 +728,7 @@ BottomBar::BottomBar(not_null<Ui::RpWidget*> parent, bool fastShowChooseFrom)
 	_counter->setAttribute(Qt::WA_TransparentForMouseEvents);
 	_chooseFromUser->setVisible(fastShowChooseFrom);
 	_filterButton->setClickedCallback([=] {
-		const auto next = (_filterButton->text() == u"Mentions: ON"_q)
+		const auto next = _mentionsOnly
 			? Api::SearchFilter::NoFilter
 			: Api::SearchFilter::MyMentions;
 		_filterChanges.fire(next);
@@ -845,6 +846,7 @@ void BottomBar::setCurrent(int current) {
 }
 
 void BottomBar::setFilterLabel(const QString &label) {
+	_mentionsOnly = (label == u"Mentions: ON"_q);
 	_filterButton->setText(label);
 	const auto s = size();
 	auto left = st::topBarActionSkip;
